@@ -45,14 +45,46 @@ export function normalizeProjectRootDirectory(value?: string): string {
   return normalized.split(/[\\/]/).filter(Boolean).join("/");
 }
 
-/** Generate a URL-safe slug from a string */
+/** Stable 32-bit FNV-1a suffix in base36. Pure JS (no node:crypto) so this
+ *  isomorphic module stays usable from client bundles. */
+function stableSlugSuffix(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36).padStart(7, "0");
+}
+
+/** Whether stripping removes Unicode letters, marks or numbers that ASCII-only
+ *  \w cannot represent (CJK, accented Latin, combining marks, ...). */
+function dropsUnicodeWordCharacters(text: string): boolean {
+  const nonAscii = text.replace(/[\x00-\x7f]/g, "");
+  return /[\p{L}\p{M}\p{N}]/u.test(nonAscii);
+}
+
+/** Generate a URL-safe slug from a string.
+ *
+ *  \w is ASCII-only, so non-ASCII names (CJK, accented letters, ...) used to
+ *  collapse onto the same ASCII remainder, or to an empty string. Project
+ *  slugs are uniqueness keys and name Docker/host resources, so when word
+ *  characters were dropped, or the result would be empty, append a short
+ *  stable hash. Pure-ASCII input keeps the historical output exactly. */
 export function slugify(text: string): string {
-  return text
-    .toLowerCase()
+  const lower = text.toLowerCase();
+  const base = lower
     .replace(/[^\w\s-]/g, "")
     .replace(/[\s_]+/g, "-")
     .slice(0, 100)
     .replace(/^-+|-+$/g, "");
+
+  if (base.length > 0 && !dropsUnicodeWordCharacters(lower)) return base;
+
+  const suffix = stableSlugSuffix(lower);
+  if (base.length === 0) return `name-${suffix}`;
+
+  const head = base.slice(0, 100 - suffix.length - 1).replace(/^-+|-+$/g, "");
+  return `${head}-${suffix}`;
 }
 
 /**
